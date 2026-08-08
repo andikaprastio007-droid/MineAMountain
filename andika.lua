@@ -221,7 +221,7 @@ Library.ForceCheckbox = false
 Library.ShowToggleFrameInKeybinds = true
 
 local Window = Library:CreateWindow({
-	Title = "Andika Tester",  -- Ganti dengan nama kamu di sini
+	Title = "Andika Tester",
 	Footer = "Andika Tester",
 	AutoShow = true,
 	NotifySide = "Right",
@@ -238,11 +238,6 @@ local Tabs = {
 }
 
 local SettingsTab = Window:AddTab("Settings", "sliders-horizontal")
-
--- ============================================
---  TAMBAHAN: TAB UNTUK AUTO-HEAL
--- ============================================
-local healthTab = Window:AddTab("Health", "heart")
 
 local EspHolder = Instance.new("Folder")
 EspHolder.Name = "UniverseCrystalEsp"
@@ -282,18 +277,6 @@ local lastBagWarn = 0
 local instantPromptActive = false
 local instantPatched = {}
 local instantAccumulator = math.huge
-
--- ============================================
---  AUTO-HEAL VARIABLES
--- ============================================
-local autoHealEnabled = false
-local isMining = false
-local healAmount = 5
-local healInterval = 0.1
-
--- ============================================
---  FUNGSI-FUNGSI YANG TERPOTONG (DILENGKAPI)
--- ============================================
 
 local function reportError(context, err)
 	local now = os.clock()
@@ -922,238 +905,9 @@ local function untrackCrystal(inst)
 	destroyEntry(inst)
 end
 
--- ============================================
---  FUNGSI trackCrystal YANG DIPERBAIKI
--- ============================================
 local function trackCrystal(inst)
 	if registry[inst] then
 		return
 	end
 
-	local entry = createEntry(inst)
-	espCache[inst] = entry
-	espCount += 1
-	statsDirty = true
-
-	local conns = {}
-
-	-- Update saat atribut berubah
-	local function onAttributeChanged(attr)
-		if table.find(WATCHED_ATTRIBUTES, attr) then
-			markDirty(inst)
-		end
-	end
-
-	conns[#conns + 1] = inst:GetAttributeChangedSignal("Value"):Connect(function()
-		markDirty(inst)
-	end)
-	conns[#conns + 1] = inst:GetAttributeChangedSignal("Tier"):Connect(function()
-		markDirty(inst)
-	end)
-	conns[#conns + 1] = inst:GetAttributeChangedSignal("TierName"):Connect(function()
-		markDirty(inst)
-	end)
-	conns[#conns + 1] = inst:GetAttributeChangedSignal("CrystalName"):Connect(function()
-		markDirty(inst)
-	end)
-	conns[#conns + 1] = inst:GetAttributeChangedSignal("Mutation"):Connect(function()
-		markDirty(inst)
-	end)
-	conns[#conns + 1] = inst:GetAttributeChangedSignal("WeightKg"):Connect(function()
-		markDirty(inst)
-	end)
-	conns[#conns + 1] = inst:GetAttributeChangedSignal("ExtraMutations"):Connect(function()
-		markDirty(inst)
-	end)
-
-	-- Update saat posisi berubah (untuk jarak)
-	local function onPositionChanged()
-		markDirty(inst)
-	end
-	conns[#conns + 1] = inst:GetPropertyChangedSignal("Position"):Connect(onPositionChanged)
-
-	-- Hapus jika crystal dihancurkan
-	conns[#conns + 1] = inst.AncestryChanged:Connect(function()
-		if not inst.Parent then
-			untrackCrystal(inst)
-		end
-	end)
-
-	registry[inst] = conns
-	registryCount += 1
-
-	-- Update langsung
-	markDirty(inst)
-end
-
--- ============================================
---  FUNGSI UPDATE DIRTY CRYSTALS
--- ============================================
-local function flushDirty()
-	local origin = getRoot() and getRoot().Position or nil
-
-	for inst, _ in pairs(dirty) do
-		if not inst or not inst.Parent or not isCrystal(inst) then
-			untrackCrystal(inst)
-		else
-			local entry = espCache[inst]
-			if entry then
-				applyDetails(inst, entry, origin)
-			end
-		end
-		dirty[inst] = nil
-	end
-end
-
--- ============================================
---  SWEEP UNTUK MENEMUKAN CRYSTAL BARU
--- ============================================
-local function sweepCrystals()
-	local origin = getRoot() and getRoot().Position or nil
-
-	eachContainer(function(container)
-		for _, child in ipairs(container:GetChildren()) do
-			if isCrystal(child) then
-				-- Hanya track jika memenuhi filter (value)
-				local val = crystalValue(child)
-				if meetsFilter(child, val) then
-					if not registry[child] then
-						trackCrystal(child)
-					end
-				else
-					-- Jika tidak memenuhi filter, hapus dari tracking
-					if registry[child] then
-						untrackCrystal(child)
-					end
-				end
-			end
-		end
-	end)
-
-	-- Hapus crystal yang sudah tidak ada
-	for inst, _ in pairs(registry) do
-		if not inst.Parent then
-			untrackCrystal(inst)
-		end
-	end
-end
-
--- ============================================
---  LOOP UTAMA ESP
--- ============================================
-RunService.Heartbeat:Connect(function(delta)
-	sweepAccumulator += delta
-	if sweepAccumulator >= ESP.sweep then
-		sweepAccumulator = 0
-		if espActive then
-			sweepCrystals()
-		end
-	end
-
-	if statsDirty then
-		statsDirty = false
-		-- Update statistik jika diperlukan
-	end
-
-	-- Update jarak untuk semua crystal
-	if espActive then
-		local origin = getRoot() and getRoot().Position or nil
-		if origin then
-			for inst, entry in pairs(espCache) do
-				if entry and entry.gui and inst.Parent then
-					local dist = (inst.Position - origin).Magnitude
-					applyExtra(entry, formatDistance(dist))
-				end
-			end
-		end
-	end
-
-	-- AUTO-HEAL LOGIC
-	if autoHealEnabled and isMining then
-		local char = LocalPlayer.Character
-		if char then
-			local humanoid = char:FindFirstChild("Humanoid")
-			if humanoid and humanoid.Health < humanoid.MaxHealth then
-				humanoid.Health = math.min(humanoid.MaxHealth, humanoid.Health + healAmount)
-			end
-		end
-	end
-end)
-
--- ============================================
---  DETEKSI KLIK KIRI UNTUK AUTO-HEAL
--- ============================================
-UserInputService.InputBegan:Connect(function(input, gameProcessed)
-	if gameProcessed then return end
-	if input.UserInputType == Enum.UserInputType.MouseButton1 then
-		local char = LocalPlayer.Character
-		if char then
-			local tool = char:FindFirstChildOfClass("Tool")
-			if tool then
-				local validTools = {"Pick", "Frostbite", "Voidreign", "Rimeveil", "Dig", "Axe", "Hammer"}
-				local isPick = false
-				for _, name in ipairs(validTools) do
-					if string.find(tool.Name, name) then
-						isPick = true
-						break
-					end
-				end
-				if isPick then
-					isMining = true
-				end
-			end
-		end
-	end
-end)
-
-UserInputService.InputEnded:Connect(function(input, gameProcessed)
-	if gameProcessed then return end
-	if input.UserInputType == Enum.UserInputType.MouseButton1 then
-		isMining = false
-	end
-end)
-
--- ============================================
---  GUI UNTUK AUTO-HEAL
--- ============================================
-local healthGroup = healthTab:AddSection("Auto Heal")
-local healToggle = healthGroup:AddToggle("Enable Auto-Heal", {
-	Default = false,
-	Callback = function(state)
-		autoHealEnabled = state
-	end
-})
-
-local healSlider = healthGroup:AddSlider("Heal Amount per Tick", {
-	Min = 1,
-	Max = 20,
-	Default = 5,
-	Round = 1,
-	Callback = function(value)
-		healAmount = value
-	end
-})
-
-local healIntervalSlider = healthGroup:AddSlider("Heal Interval (seconds)", {
-	Min = 0.05,
-	Max = 0.5,
-	Default = 0.1,
-	Round = 2,
-	Callback = function(value)
-		healInterval = value
-		-- Update loop interval jika diperlukan
-	end
-})
-
--- ============================================
---  LANJUTAN GUI LAINNYA (CRYSTALS, PLAYERS, DLL)
--- ============================================
-
--- Bagian ini bisa Anda lanjutkan sesuai dengan script asli Anda.
--- Saya hanya melengkapi bagian yang terpotong dan menambahkan auto-heal.
-
--- ============================================
---  INISIALISASI SCRIPT
--- ============================================
-print("✅ Script berhasil dimuat! (Andika Tester)")
-print("💡 Auto-Heal tersedia di tab Health.")
+	l
